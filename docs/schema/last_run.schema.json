@@ -107,6 +107,10 @@
           "type": ["integer", "null"],
           "minimum": 0
         },
+        "latest_incident_name": {
+          "type": "string",
+          "description": "On Statuspage rows, the display name of the selected active incident."
+        },
         "latest_incident_link": {
           "type": ["string", "null"]
         }

@@ -37,6 +37,7 @@ Service row fields:
 | `raw_score` | 100 for OK, 70 for warn, 20 for critical, 50 for unknown. |
 | `confidence` | Parser confidence in the current source. |
 | `active_incidents` | Official incidents still considered active. |
+| `latest_incident_name` | On Statuspage rows with an active incident, the display name for the same record as `latest_incident_link`, even when that record has no link. Other providers and older snapshots omit this field. |
 | `source_url` | Official source page. |
 
 Example:

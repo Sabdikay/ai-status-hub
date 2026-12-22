@@ -97,6 +97,63 @@ class MonitorParserTests(unittest.TestCase):
                 self.assertIn(field("Source updated", *expected), html)
                 self.assertIn(field("Sampled", *rendered_time(2)), html)
 
+    def test_dashboard_links_to_the_incident_it_displays(self) -> None:
+        older = {"name": "Older incident", "status": "investigating", "impact": "major",
+                 "updated_at": "2026-02-01T12:00:00Z", "shortlink": "https://example.com/older"}
+        newer = {"name": "Newer incident", "status": "monitoring", "impact": "minor",
+                 "updated_at": "2026-02-02T12:00:00Z", "url": "https://example.com/newer"}
+        resolved = {"name": "Resolved incident", "status": "resolved", "updated_at": "2026-02-03T12:00:00Z"}
+        for active, link in [
+            ([older, newer], newer["url"]),
+            ([newer, older], newer["url"]),
+            ([older, {**newer, "url": None}], None),
+            ([{**older, "shortlink": None}, {**newer, "url": None}], None),
+            ([], None),
+        ]:
+            with self.subTest(active=active), tempfile.TemporaryDirectory() as tmp:
+                payload = {"status": {"indicator": "none"}, "incidents": [resolved, *active]}
+                result = parse_statuspage_service(json.dumps(payload).encode(), service("Claude"), SAMPLE_TIME)
+                root = Path(tmp)
+                write_last_run(root, [result], [])
+                render_public_page(root / "last_run.json", root / "public")
+                page = (root / "public/index.html").read_text()
+                card = page.split('<article class="service-card ', 1)[1].split("</article>", 1)[0]
+
+                self.assertEqual([i["name"] for i in result.active_incidents], [i["name"] for i in active])
+                self.assertEqual(result.latest_incident_link, link)
+                self.assertEqual(result.level, "critical" if active else "ok")
+                self.assertIn(f"<strong>{len(active)}</strong>", card)
+                title = "Newer incident" if active else "No active incident reported"
+                zh = title if active else "暂无进行中事件"
+                self.assertIn(f'>Incident</dt><dd data-i18n-en="{title}" data-i18n-zh="{zh}">{title}</dd>', card)
+                if link:
+                    self.assertIn(f'href="{link}"', card)
+                    self.assertIn('data-i18n-zh="事件链接">Incident link</a>', card)
+                else:
+                    self.assertNotIn(">Incident link</a>", card)
+                for incident in active:
+                    self.assertIn(f'<td>{incident["name"]}</td>', page)
+                self.assertNotIn("Resolved incident", page)
+
+    def test_grok_card_keeps_the_feed_incident_selected_by_its_parser(self) -> None:
+        feed = b"""<rss><channel>
+            <item><title>First incident</title><link>https://example.com/first</link>
+                <pubDate>Sun, 01 Feb 2026 12:00:00 GMT</pubDate></item>
+            <item><title>Second incident</title><link>https://example.com/second</link>
+                <pubDate>Mon, 02 Feb 2026 12:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        result = parse_grok_service(None, feed, service("Grok", "grok"), SAMPLE_TIME)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_last_run(root, [result], [])
+            render_public_page(root / "last_run.json", root / "public")
+            page = (root / "public/index.html").read_text()
+        card = page.split('<article class="service-card ', 1)[1].split("</article>", 1)[0]
+        self.assertEqual(result.latest_incident_link, "https://example.com/first")
+        self.assertNotIn("latest_incident_name", result.to_payload())
+        self.assertIn(">First incident</dd>", card)
+        self.assertIn(f'href="{result.latest_incident_link}"', card)
+
     def test_statuspage_error_without_message_has_no_provider_time(self) -> None:
         from unittest import mock
         import monitor

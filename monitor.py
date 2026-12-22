@@ -178,11 +178,14 @@ class CheckResult:
     anomaly_seconds: Optional[int] = None
     latest_incident_link: Optional[str] = None
     updated_at_from_source: Optional[bool] = None
+    latest_incident_name: Optional[str] = None
 
     def to_payload(self) -> Dict[str, Any]:
         payload = asdict(self)
         if self.updated_at_from_source is None:
             del payload["updated_at_from_source"]
+        if self.latest_incident_name is None:
+            del payload["latest_incident_name"]
         payload["time"] = self.time
         return payload
 
@@ -271,6 +274,7 @@ def parse_statuspage_service(raw: bytes, config: ServiceConfig, sample_time: dat
     source_time = page.get("updated_at")
     reported = parse_datetime(source_time) is not None
     latest_link = None
+    latest_name = None
     if incidents:
         latest_ts = None
         latest_inc = incidents[0]
@@ -280,6 +284,7 @@ def parse_statuspage_service(raw: bytes, config: ServiceConfig, sample_time: dat
                 latest_ts = dt
                 latest_inc = inc
         latest_link = latest_inc.get("url") or latest_inc.get("shortlink")
+        latest_name = _incident_name(latest_inc)
 
     return CheckResult(
         service=page.get("name") or config.name,
@@ -294,6 +299,7 @@ def parse_statuspage_service(raw: bytes, config: ServiceConfig, sample_time: dat
         source_url=config.source_url,
         level=overall_level,
         latest_incident_link=latest_link,
+        latest_incident_name=latest_name,
     )
 
 
@@ -1301,7 +1307,7 @@ def render_public_page(last_run_path: Path, public_dir: Path) -> None:
         components = item.get("components") if isinstance(item.get("components"), list) else []
         first_incident = incidents[0] if incidents and isinstance(incidents[0], dict) else {}
         if first_incident:
-            incident_label_en = _incident_name(first_incident)
+            incident_label_en = str(item.get("latest_incident_name") or _incident_name(first_incident))
             incident_label_zh = incident_label_en
         elif source_error:
             incident_label_en = f"Official source error: {source_error}"
