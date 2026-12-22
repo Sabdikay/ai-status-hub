@@ -177,9 +177,12 @@ class CheckResult:
     consecutive_recoveries: int = 0
     anomaly_seconds: Optional[int] = None
     latest_incident_link: Optional[str] = None
+    updated_at_from_source: Optional[bool] = None
 
     def to_payload(self) -> Dict[str, Any]:
         payload = asdict(self)
+        if self.updated_at_from_source is None:
+            del payload["updated_at_from_source"]
         payload["time"] = self.time
         return payload
 
@@ -265,7 +268,8 @@ def parse_statuspage_service(raw: bytes, config: ServiceConfig, sample_time: dat
             overall_level = "warn"
 
     page = data.get("page") or {}
-    updated_at = page.get("updated_at") or utciso(sample_time)
+    source_time = page.get("updated_at")
+    reported = parse_datetime(source_time) is not None
     latest_link = None
     if incidents:
         latest_ts = None
@@ -285,7 +289,8 @@ def parse_statuspage_service(raw: bytes, config: ServiceConfig, sample_time: dat
         active_incidents=incidents,
         raw_score=score_from_level(overall_level),
         confidence=0.98,
-        updated_at=updated_at,
+        updated_at=source_time if reported else utciso(sample_time),
+        updated_at_from_source=reported,
         source_url=config.source_url,
         level=overall_level,
         latest_incident_link=latest_link,
@@ -1308,8 +1313,11 @@ def render_public_page(last_run_path: Path, public_dir: Path) -> None:
         duration_en = _format_seconds(item.get("anomaly_seconds"), "en")
         duration_zh = _format_seconds(item.get("anomaly_seconds"), "zh")
         confidence = f"{float(item.get('confidence', 0) or 0):.2f}"
-        updated_at_en = _display_time(item.get("updated_at"), "en")
-        updated_at_zh = _display_time(item.get("updated_at"), "zh")
+        if item.get("updated_at_from_source") is False:
+            updated_at_en, updated_at_zh = "Unavailable", "暂无数据"
+        else:
+            updated_at_en = _display_time(item.get("updated_at"), "en")
+            updated_at_zh = _display_time(item.get("updated_at"), "zh")
         sampled_at_en = _display_time(item.get("time"), "en")
         sampled_at_zh = _display_time(item.get("time"), "zh")
 
@@ -1963,6 +1971,9 @@ def run_once(store: Store, config_path: Path, output_dir: Path, public_dir: Path
                 error=str(exc),
             )
 
+        if config.kind == "statuspage" and result.error is not None:
+            result.updated_at = result.time
+            result.updated_at_from_source = False
         if result.level == "unknown":
             result.raw_score = score_from_level("unknown")
         service_alerts = evaluate_transition(store, result)

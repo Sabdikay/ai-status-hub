@@ -63,6 +63,73 @@ class MonitorParserTests(unittest.TestCase):
         self.assertEqual(result.level, "ok")
         self.assertEqual(result.raw_score, 100)
 
+    def test_statuspage_source_time_and_sample_time(self) -> None:
+        sampled = "2026-06-19T02:00:00Z"
+        earlier = "2026-06-19T01:00:00Z"
+        def rendered_time(hour: int) -> tuple[str, str]:
+            local = f"2026-06-19 {hour + 8:02}:00:00"
+            utc = f"2026-06-19 {hour:02}:00:00 UTC"
+            return f"{local} Beijing / {utc}", f"{local} 北京时间 / {utc}"
+
+        def field(label: str, en: str, zh: str) -> str:
+            return f'>{label}</dt><dd data-i18n-en="{en}" data-i18n-zh="{zh}">{en}</dd>'
+
+        cases = [
+            ({}, False, ("Unavailable", "暂无数据")),
+            ({"updated_at": None}, False, ("Unavailable", "暂无数据")),
+            ({"updated_at": "not a timestamp"}, False, ("Unavailable", "暂无数据")),
+            ({"updated_at": earlier}, True, rendered_time(1)),
+            ({"updated_at": sampled}, True, rendered_time(2)),
+        ]
+        for page, reported, expected in cases:
+            with self.subTest(page=page), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = parse_statuspage_service(
+                    json.dumps({"page": page}).encode(), service("Claude"), SAMPLE_TIME,
+                )
+                write_last_run(root, [result], [])
+                render_public_page(root / "last_run.json", root / "public")
+                row = json.loads((root / "public/last_run.json").read_text())["services"][0]
+                self.assertIs(row.get("updated_at_from_source"), reported)
+                self.assertEqual(row["time"], sampled)
+                self.assertEqual(row["updated_at"], page["updated_at"] if reported else sampled)
+                html = (root / "public/index.html").read_text()
+                self.assertIn(field("Source updated", *expected), html)
+                self.assertIn(field("Sampled", *rendered_time(2)), html)
+
+    def test_statuspage_error_without_message_has_no_provider_time(self) -> None:
+        from unittest import mock
+        import monitor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / "monitor.db")
+            try:
+                with (
+                    mock.patch("monitor.load_services", return_value=[service("Claude")]),
+                    mock.patch("monitor.fetch_with_retry", side_effect=TimeoutError()),
+                    mock.patch("monitor.DEFAULT_REPORT_DIR", root / "reports"),
+                ):
+                    snapshot = monitor.run_once(store, root / "config", root / "output", root / "public")
+            finally:
+                store.close()
+            row = snapshot["services"][0]
+            self.assertIs(row.get("updated_at_from_source"), False)
+            self.assertEqual(row["time"], row["updated_at"])
+            self.assertEqual(row["level"], "unknown")
+
+    def test_legacy_snapshot_without_timestamp_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = self.sample_result().to_payload()
+            self.assertNotIn("updated_at_from_source", row)
+            snapshot = root / "snapshot.json"
+            snapshot.write_text(json.dumps({"services": [row], "alerts": []}))
+            render_public_page(snapshot, root / "public")
+            page = (root / "public/index.html").read_text()
+            self.assertIn('>Source updated</dt><dd data-i18n-en="2026-06-19 10:00:00 Beijing / '
+                          '2026-06-19 02:00:00 UTC"', page)
+
     def test_statuspage_major_active_incident_is_critical(self) -> None:
         payload = {
             "page": {"name": "Claude", "updated_at": "2026-06-19T01:00:00Z"},

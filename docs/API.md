@@ -29,6 +29,9 @@ Service row fields:
 | Field | Meaning |
 |---|---|
 | `service` | Service name. |
+| `time` | When the monitor sampled the service. |
+| `updated_at` | For Statuspage services, the provider’s update timestamp, or the sampling time as a fallback. |
+| `updated_at_from_source` | On new Statuspage rows, `false` means the provider update time is unavailable. Older snapshots and other providers omit this field; equal timestamps alone do not establish provenance. |
 | `level` | `ok`, `warn`, `critical`, or `unknown`. |
 | `overall_status` | Provider-specific normalized status text. |
 | `raw_score` | 100 for OK, 70 for warn, 20 for critical, 50 for unknown. |
